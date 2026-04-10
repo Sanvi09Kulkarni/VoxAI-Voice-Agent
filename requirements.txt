@@ -1,0 +1,13 @@
+# ── Core UI ──────────────────────────────────────────────────────────────────
+streamlit>=1.35.0
+
+# ── Speech-to-Text (local, preferred) ────────────────────────────────────────
+faster-whisper>=1.0.0          # CTranslate2-based Whisper; runs on CPU w/ int8
+
+# ── LLM clients (only install what you need) ─────────────────────────────────
+requests>=2.31.0               # Ollama REST API
+groq>=0.9.0                    # Groq cloud API (optional)
+openai>=1.30.0                 # OpenAI API (optional)
+
+# ── Audio utilities ───────────────────────────────────────────────────────────
+sounddevice>=0.4.6       
