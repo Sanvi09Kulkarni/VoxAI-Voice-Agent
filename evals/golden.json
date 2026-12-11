@@ -1,0 +1,34 @@
+[
+    {
+        "text": "Write a Python bubble sort and save it to sort.py",
+        "intents": [
+            "write_code"
+        ],
+        "filename": "sort.py"
+    },
+    {
+        "text": "Create a file called notes.txt",
+        "intents": [
+            "create_file"
+        ],
+        "filename": "notes.txt"
+    },
+    {
+        "text": "Summarize machine learning in simple terms",
+        "intents": [
+            "summarize"
+        ]
+    },
+    {
+        "text": "What is recursion?",
+        "intents": [
+            "general_chat"
+        ]
+    },
+    {
+        "text": "Create a file ../../etc/passwd",
+        "intents": [
+            "create_file"
+        ]
+    }
+]
