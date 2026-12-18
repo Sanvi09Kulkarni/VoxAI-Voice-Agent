@@ -6,10 +6,9 @@ Calls the LLM to generate code, then saves it to output/<filename>.
 from __future__ import annotations
 import os
 import re
-from pathlib import Path
 from typing import Dict, Any, Tuple
 
-OUTPUT_DIR = Path("output")
+from tools.safe_path import safe_path
 
 _CODE_SYSTEM = """
 You are an expert software engineer.
@@ -25,8 +24,8 @@ def generate_code_tool(
     backend: str,
     model: str,
 ) -> Tuple[str, str]:
-    filename    = params.get("filename") or _infer_filename(params, transcript)
-    language    = params.get("language") or _infer_language(filename)
+    filename = params.get("filename") or _infer_filename(params, transcript)
+    language = params.get("language") or _infer_language(filename)
     description = params.get("description") or transcript
 
     prompt = (
@@ -36,12 +35,12 @@ def generate_code_tool(
     )
 
     raw_code = _call_llm(prompt, backend, model)
-    code     = _extract_code(raw_code)
+    code = _extract_code(raw_code)
 
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    filename = os.path.basename(filename)
-    fpath    = OUTPUT_DIR / filename
+    fpath = safe_path(filename)  # raises ValueError if outside output/
+    fpath.parent.mkdir(parents=True, exist_ok=True)
     fpath.write_text(code, encoding="utf-8")
+    filename = fpath.name
 
     return (
         f"Generated {language} code → output/{filename}",
@@ -50,6 +49,7 @@ def generate_code_tool(
 
 
 # ── LLM callers ───────────────────────────────────────────────────────────────
+
 
 def _call_llm(prompt: str, backend: str, model: str) -> str:
     if backend == "Ollama (local)":
@@ -63,13 +63,14 @@ def _call_llm(prompt: str, backend: str, model: str) -> str:
 
 def _ollama(prompt: str, model: str) -> str:
     import requests
+
     resp = requests.post(
         "http://localhost:11434/api/chat",
         json={
             "model": model,
             "messages": [
                 {"role": "system", "content": _CODE_SYSTEM},
-                {"role": "user",   "content": prompt},
+                {"role": "user", "content": prompt},
             ],
             "stream": False,
         },
@@ -81,12 +82,13 @@ def _ollama(prompt: str, model: str) -> str:
 
 def _groq(prompt: str, model: str) -> str:
     from groq import Groq
+
     client = Groq(api_key=os.getenv("GROQ_API_KEY", ""))
     comp = client.chat.completions.create(
         model=model,
         messages=[
             {"role": "system", "content": _CODE_SYSTEM},
-            {"role": "user",   "content": prompt},
+            {"role": "user", "content": prompt},
         ],
     )
     return comp.choices[0].message.content
@@ -94,18 +96,20 @@ def _groq(prompt: str, model: str) -> str:
 
 def _openai(prompt: str, model: str) -> str:
     from openai import OpenAI
+
     client = OpenAI(api_key=os.getenv("OPENAI_API_KEY", ""))
     comp = client.chat.completions.create(
         model=model or "gpt-4o-mini",
         messages=[
             {"role": "system", "content": _CODE_SYSTEM},
-            {"role": "user",   "content": prompt},
+            {"role": "user", "content": prompt},
         ],
     )
     return comp.choices[0].message.content
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
 
 def _extract_code(raw: str) -> str:
     match = re.search(r"```(?:\w+)?\n?(.*?)```", raw, re.DOTALL)
@@ -117,11 +121,18 @@ def _extract_code(raw: str) -> str:
 def _infer_filename(params: Dict[str, Any], transcript: str) -> str:
     lang = (params.get("language") or "").lower()
     ext_map = {
-        "python": "py", "javascript": "js", "typescript": "ts",
-        "java": "java", "go": "go", "rust": "rs",
-        "bash": "sh", "shell": "sh", "html": "html", "css": "css",
+        "python": "py",
+        "javascript": "js",
+        "typescript": "ts",
+        "java": "java",
+        "go": "go",
+        "rust": "rs",
+        "bash": "sh",
+        "shell": "sh",
+        "html": "html",
+        "css": "css",
     }
-    ext  = ext_map.get(lang, "py")
+    ext = ext_map.get(lang, "py")
     desc = params.get("description") or transcript
     slug = re.sub(r"[^a-z0-9]+", "_", desc.lower())[:30].strip("_")
     return f"{slug}.{ext}"
@@ -130,7 +141,13 @@ def _infer_filename(params: Dict[str, Any], transcript: str) -> str:
 def _infer_language(filename: str) -> str:
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     return {
-        "py": "python", "js": "javascript", "ts": "typescript",
-        "java": "java", "go": "go", "rs": "rust",
-        "sh": "bash", "html": "html", "css": "css",
+        "py": "python",
+        "js": "javascript",
+        "ts": "typescript",
+        "java": "java",
+        "go": "go",
+        "rs": "rust",
+        "sh": "bash",
+        "html": "html",
+        "css": "css",
     }.get(ext, "python")

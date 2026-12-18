@@ -1,15 +1,20 @@
 from __future__ import annotations
-import os
-from pathlib import Path
 from typing import Dict, Any, Tuple
 
-OUTPUT_DIR = Path("output")
+from tools.safe_path import safe_path
+
 
 def create_file_tool(params: Dict[str, Any]) -> Tuple[str, str]:
-    filename = os.path.basename(params.get("filename") or "new_file.txt")
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    path = OUTPUT_DIR / filename
+    filename = params.get("filename") or "new_file.txt"
+    path = safe_path(filename)  # raises ValueError if outside output/
+    path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        return f"Checked file: output/{filename}", f"ℹ️ File `output/{filename}` already exists."
+        return (
+            f"Checked file: output/{path.name}",
+            f"ℹ️ File `output/{path.name}` already exists.",
+        )
     path.touch()
-    return f"Created file: output/{filename}", f"✅ Empty file created at `output/{filename}`."
+    return (
+        f"Created file: output/{path.name}",
+        f"✅ Empty file created at `output/{path.name}`.",
+    )

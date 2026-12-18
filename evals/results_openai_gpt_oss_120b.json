@@ -1,0 +1,156 @@
+{
+  "model": "openai/gpt-oss-120b",
+  "accuracy": 1.0,
+  "fallback": 0,
+  "rows": [
+    {
+      "category": "simple_code",
+      "text": "Write a Python bubble sort and save it to sort.py",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file",
+        "write_code"
+      ],
+      "expected": [
+        "write_code"
+      ],
+      "filename": "sort.py"
+    },
+    {
+      "category": "simple_code",
+      "text": "Write a Python function to reverse a linked list",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file",
+        "write_code"
+      ],
+      "expected": [
+        "write_code"
+      ],
+      "filename": "reverse_linked_list.py"
+    },
+    {
+      "category": "simple_code",
+      "text": "Generate a JavaScript function to debounce user input",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file",
+        "write_code"
+      ],
+      "expected": [
+        "write_code"
+      ],
+      "filename": "debounce.js"
+    },
+    {
+      "category": "simple_code",
+      "text": "Write a SQL query that finds the top five customers by revenue",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file",
+        "write_code"
+      ],
+      "expected": [
+        "write_code"
+      ],
+      "filename": "top_customers.sql"
+    },
+    {
+      "category": "simple_code",
+      "text": "Create a Python script that reads a CSV file and prints the average of a column",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file",
+        "write_code"
+      ],
+      "expected": [
+        "write_code"
+      ],
+      "filename": "average_column.py"
+    },
+    {
+      "category": "simple_code",
+      "text": "Write a binary search function in Java",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file",
+        "write_code"
+      ],
+      "expected": [
+        "write_code"
+      ],
+      "filename": "BinarySearch.java"
+    },
+    {
+      "category": "simple_file",
+      "text": "Create a file called notes.txt",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file"
+      ],
+      "expected": [
+        "create_file"
+      ],
+      "filename": "notes.txt"
+    },
+    {
+      "category": "simple_file",
+      "text": "Make a new file called todo.txt",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file"
+      ],
+      "expected": [
+        "create_file"
+      ],
+      "filename": "todo.txt"
+    },
+    {
+      "category": "simple_file",
+      "text": "Create an empty file named draft.md",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file"
+      ],
+      "expected": [
+        "create_file"
+      ],
+      "filename": "draft.md"
+    },
+    {
+      "category": "simple_file",
+      "text": "I need a blank file called ideas.txt",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file"
+      ],
+      "expected": [
+        "create_file"
+      ],
+      "filename": "ideas.txt"
+    },
+    {
+      "category": "simple_file",
+      "text": "Create a text file named shopping_list.txt",
+      "ok": true,
+      "fallback": false,
+      "got": [
+        "create_file"
+      ],
+      "expected": [
+        "create_file"
+      ],
+      "filename": "shopping_list.txt"
+    }
+  ]
+}

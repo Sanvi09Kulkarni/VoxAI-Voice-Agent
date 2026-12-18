@@ -3,14 +3,18 @@ Voice-Controlled Local AI Agent
 Main Streamlit UI Entry Point
 """
 
-import streamlit as st
-import tempfile
+import hashlib
 import os
-from pathlib import Path
+import tempfile
+
+import streamlit as st
 
 from core.stt import transcribe_audio
 from core.intent import classify_intent
 from core.executor import execute_intent
+from core.policy import needs_confirm
+from core import config  # noqa: F401  (loads .env locally)
+from tools.safe_path import safe_path
 
 # Load from Streamlit secrets if available
 if hasattr(st, "secrets") and "GROQ_API_KEY" in st.secrets:
@@ -94,12 +98,14 @@ with st.sidebar:
     stt_backend = st.selectbox(
         "STT Backend",
         ["faster-whisper (local)", "Groq API", "OpenAI Whisper API"],
+        index=1,
         help="Choose your Speech-to-Text engine.",
     )
 
     llm_backend = st.selectbox(
         "LLM Backend",
         ["Ollama (local)", "Groq API", "OpenAI API"],
+        index=1,
         help="Choose your LLM for intent + tool execution.",
     )
 
@@ -172,32 +178,58 @@ with col_upload:
 # ── Pipeline ──────────────────────────────────────────────────────────────────
 if audio_bytes:
     st.divider()
-
-    # Save audio to temp file
-    suffix = ".wav"
-    if audio_source and "." in str(audio_source):
-        suffix = "." + str(audio_source).rsplit(".", 1)[-1]
-
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(audio_bytes)
-        tmp_path = tmp.name
-
-    # ── STEP 1: Transcription ──────────────────────────────────────────────
     st.subheader("🔄 Pipeline")
+    audio_id = hashlib.md5(audio_bytes).hexdigest()
 
-    with st.spinner("🎧 Transcribing audio…"):
-        transcript, stt_error = transcribe_audio(
-            tmp_path,
-            backend=stt_backend,
-        )
+    # STT + intent run only once per new audio (not on every Streamlit rerun)
+    if st.session_state.get("audio_id") != audio_id:
+        suffix = ".wav"
+        if audio_source and "." in str(audio_source):
+            suffix = "." + str(audio_source).rsplit(".", 1)[-1]
 
-    if stt_error:
-        st.markdown(
-            f'<div class="error-box">❌ STT Error: {stt_error}</div>',
-            unsafe_allow_html=True,
-        )
-        os.unlink(tmp_path)
-        st.stop()
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(audio_bytes)
+            tmp_path = tmp.name
+
+        try:
+            with st.spinner("🎧 Transcribing audio…"):
+                transcript, stt_error = transcribe_audio(
+                    tmp_path,
+                    backend=stt_backend,
+                )
+        finally:
+            os.unlink(tmp_path)
+
+        if stt_error:
+            st.markdown(
+                f'<div class="error-box">❌ STT Error: {stt_error}</div>',
+                unsafe_allow_html=True,
+            )
+            st.stop()
+
+        with st.spinner("🧠 Classifying intent…"):
+            intent_result, intent_error = classify_intent(
+                transcript,
+                backend=llm_backend,
+                model=ollama_model if llm_backend == "Ollama (local)" else groq_model,
+                chat_context=st.session_state.chat_context,
+            )
+
+        if intent_error:
+            st.markdown(
+                f'<div class="error-box">❌ Intent Error: {intent_error}</div>',
+                unsafe_allow_html=True,
+            )
+            st.stop()
+
+        st.session_state.audio_id = audio_id
+        st.session_state.transcript = transcript
+        st.session_state.intent_result = intent_result
+        st.session_state.state = "classified"  # classified | cancelled | done
+        st.session_state.outcome = None
+
+    transcript = st.session_state.transcript
+    intent_result = st.session_state.intent_result
 
     st.markdown(
         f'<div class="step-box">'
@@ -206,23 +238,6 @@ if audio_bytes:
         f"</div>",
         unsafe_allow_html=True,
     )
-
-    # ── STEP 2: Intent Classification ──────────────────────────────────────
-    with st.spinner("🧠 Classifying intent…"):
-        intent_result, intent_error = classify_intent(
-            transcript,
-            backend=llm_backend,
-            model=ollama_model if llm_backend == "Ollama (local)" else groq_model,
-            chat_context=st.session_state.chat_context,
-        )
-
-    if intent_error:
-        st.markdown(
-            f'<div class="error-box">❌ Intent Error: {intent_error}</div>',
-            unsafe_allow_html=True,
-        )
-        os.unlink(tmp_path)
-        st.stop()
 
     intents_display = " + ".join(
         f'<span class="intent-chip">{i}</span>' for i in intent_result["intents"]
@@ -237,29 +252,29 @@ if audio_bytes:
     if intent_result.get("params"):
         st.json(intent_result["params"], expanded=False)
 
-    # ── STEP 3: Confirmation (Human-in-the-loop) ───────────────────────────
-    file_intents = {"create_file", "write_code"}
-    needs_confirm = confirm_file_ops and bool(
-        set(intent_result["intents"]) & file_intents
-    )
+    # ── Confirmation gate: execute only on an explicit "Yes" click ─────────
+    do_execute = False
+    if st.session_state.state == "classified":
+        if confirm_file_ops and needs_confirm(intent_result["intents"]):
+            st.warning(
+                "⚠️ This action will write files to `output/`. Proceed?",
+                icon="⚠️",
+            )
+            col_yes, col_no = st.columns(2)
+            with col_yes:
+                if st.button("✅ Yes, execute", type="primary"):
+                    do_execute = True
+            with col_no:
+                if st.button("❌ Cancel"):
+                    st.session_state.state = "cancelled"
+                    st.rerun()
+        else:
+            do_execute = True
+    elif st.session_state.state == "cancelled":
+        st.info("Action cancelled.")
 
-    proceed = True
-    if needs_confirm:
-        st.warning(
-            f"⚠️ This action will write files to `output/`. Proceed?",
-            icon="⚠️",
-        )
-        col_yes, col_no = st.columns(2)
-        with col_yes:
-            if st.button("✅ Yes, execute", type="primary"):
-                proceed = True
-        with col_no:
-            if st.button("❌ Cancel"):
-                proceed = False
-                st.info("Action cancelled.")
-
-    # ── STEP 4: Tool Execution ─────────────────────────────────────────────
-    if proceed:
+    # ── Tool execution ─────────────────────────────────────────────────────
+    if do_execute:
         with st.spinner("⚙️ Executing…"):
             action_taken, result, exec_error = execute_intent(
                 transcript=transcript,
@@ -268,42 +283,13 @@ if audio_bytes:
                 model=ollama_model if llm_backend == "Ollama (local)" else groq_model,
                 chat_context=st.session_state.chat_context,
             )
-
-        st.markdown(
-            f'<div class="step-box">'
-            f'<div class="step-label">Step 3 · Action Taken</div>'
-            f'<div class="step-value">🛠️ {action_taken}</div>'
-            f"</div>",
-            unsafe_allow_html=True,
-        )
-
-        # ── STEP 5: Result ─────────────────────────────────────────────────
-        st.subheader("✅ Result")
-        if exec_error:
-            st.markdown(
-                f'<div class="error-box">❌ {exec_error}</div>', unsafe_allow_html=True
-            )
-        else:
-            st.markdown(
-                f'<div class="success-box">{result}</div>', unsafe_allow_html=True
-            )
-
-            # Show generated file contents if applicable
-            output_dir = Path("output")
-            params = intent_result.get("params", {})
-            fname = params.get("filename")
-            if fname and (output_dir / fname).exists():
-                with st.expander(f"📄 View generated file: {fname}"):
-                    st.code(
-                        (output_dir / fname).read_text(),
-                        language=fname.rsplit(".", 1)[-1] if "." in fname else "text",
-                    )
+        st.session_state.outcome = (action_taken, result, exec_error)
+        st.session_state.state = "done"
 
         # Update chat context for memory
         st.session_state.chat_context.append({"role": "user", "content": transcript})
         st.session_state.chat_context.append({"role": "assistant", "content": result})
-        if len(st.session_state.chat_context) > 20:
-            st.session_state.chat_context = st.session_state.chat_context[-20:]
+        st.session_state.chat_context = st.session_state.chat_context[-20:]
 
         # Append to history
         st.session_state.history.append(
@@ -315,4 +301,40 @@ if audio_bytes:
             }
         )
 
-    os.unlink(tmp_path)
+    # ── Result (stays visible across reruns) ───────────────────────────────
+    if st.session_state.state == "done" and st.session_state.outcome:
+        action_taken, result, exec_error = st.session_state.outcome
+
+        st.markdown(
+            f'<div class="step-box">'
+            f'<div class="step-label">Step 3 · Action Taken</div>'
+            f'<div class="step-value">🛠️ {action_taken}</div>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+        st.subheader("✅ Result")
+        if exec_error:
+            st.markdown(
+                f'<div class="error-box">❌ {exec_error}</div>', unsafe_allow_html=True
+            )
+        else:
+            st.markdown(
+                f'<div class="success-box">{result}</div>', unsafe_allow_html=True
+            )
+
+            # Show generated file contents (path-checked via safe_path)
+            fname = intent_result.get("params", {}).get("filename")
+            if fname:
+                try:
+                    p = safe_path(fname)
+                    if p.exists():
+                        with st.expander(f"📄 View generated file: {fname}"):
+                            st.code(
+                                p.read_text(encoding="utf-8"),
+                                language=(
+                                    fname.rsplit(".", 1)[-1] if "." in fname else "text"
+                                ),
+                            )
+                except ValueError:
+                    pass
