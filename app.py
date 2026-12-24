@@ -6,13 +6,14 @@ Main Streamlit UI Entry Point
 import hashlib
 import os
 import tempfile
+import time
 
 import streamlit as st
 
 from core.stt import transcribe_audio
-from core.intent import classify_intent
-from core.executor import execute_intent
-from core.policy import needs_confirm
+from core.agent import plan_turn
+from core.llm import get_client
+from core.runner import run_calls
 from core import config  # noqa: F401  (loads .env locally)
 from tools.safe_path import safe_path
 
@@ -104,23 +105,16 @@ with st.sidebar:
 
     llm_backend = st.selectbox(
         "LLM Backend",
-        ["Ollama (local)", "Groq API", "OpenAI API"],
-        index=1,
-        help="Choose your LLM for intent + tool execution.",
+        ["Groq API", "OpenAI API"],
+        help="Both support native function calling.",
     )
 
-    ollama_model = "llama3"
-    groq_model = "openai/gpt-oss-120b"
-
-    if llm_backend == "Ollama (local)":
-        ollama_model = st.text_input("Ollama model", value="llama3")
-    elif llm_backend in ("Groq API", "OpenAI API"):
-        api_key = st.text_input(
-            "API Key", type="password", value=os.getenv("GROQ_API_KEY", "")
-        )
-        os.environ["GROQ_API_KEY"] = api_key if llm_backend == "Groq API" else ""
-        os.environ["OPENAI_API_KEY"] = api_key if llm_backend == "OpenAI API" else ""
-        groq_model = st.text_input("Model name", value="openai/gpt-oss-120b")
+    api_key = st.text_input(
+        "API Key", type="password", value=os.getenv("GROQ_API_KEY", "")
+    )
+    os.environ["GROQ_API_KEY"] = api_key if llm_backend == "Groq API" else ""
+    os.environ["OPENAI_API_KEY"] = api_key if llm_backend == "OpenAI API" else ""
+    groq_model = st.text_input("Model name", value=config.GROQ_MODEL)
 
     st.divider()
     confirm_file_ops = st.toggle(
@@ -181,7 +175,7 @@ if audio_bytes:
     st.subheader("🔄 Pipeline")
     audio_id = hashlib.md5(audio_bytes).hexdigest()
 
-    # STT + intent run only once per new audio (not on every Streamlit rerun)
+    # STT + planning run only once per new audio (not on every Streamlit rerun)
     if st.session_state.get("audio_id") != audio_id:
         suffix = ".wav"
         if audio_source and "." in str(audio_source):
@@ -207,29 +201,32 @@ if audio_bytes:
             )
             st.stop()
 
-        with st.spinner("🧠 Classifying intent…"):
-            intent_result, intent_error = classify_intent(
-                transcript,
-                backend=llm_backend,
-                model=ollama_model if llm_backend == "Ollama (local)" else groq_model,
-                chat_context=st.session_state.chat_context,
-            )
-
-        if intent_error:
+        messages = st.session_state.chat_context + [
+            {"role": "user", "content": transcript}
+        ]
+        t0 = time.time()
+        try:
+            with st.spinner("🧠 Planning…"):
+                plan = plan_turn(get_client(llm_backend), groq_model, messages)
+        except Exception as exc:
             st.markdown(
-                f'<div class="error-box">❌ Intent Error: {intent_error}</div>',
+                f'<div class="error-box">❌ Planning Error: {exc}</div>',
                 unsafe_allow_html=True,
             )
             st.stop()
+        plan_secs = time.time() - t0
 
         st.session_state.audio_id = audio_id
         st.session_state.transcript = transcript
-        st.session_state.intent_result = intent_result
-        st.session_state.state = "classified"  # classified | cancelled | done
+        st.session_state.plan = plan
+        st.session_state.plan_secs = plan_secs
+        st.session_state.state = "planned"  # planned | cancelled | done
         st.session_state.outcome = None
 
     transcript = st.session_state.transcript
-    intent_result = st.session_state.intent_result
+    plan = st.session_state.plan
+    plan_secs = st.session_state.plan_secs
+    calls = plan["calls"] if plan["type"] == "tool_calls" else []
 
     st.markdown(
         f'<div class="step-box">'
@@ -239,23 +236,34 @@ if audio_bytes:
         unsafe_allow_html=True,
     )
 
-    intents_display = " + ".join(
-        f'<span class="intent-chip">{i}</span>' for i in intent_result["intents"]
-    )
+    if plan["type"] == "answer":
+        chips = '<span class="intent-chip">direct answer</span>'
+    elif calls:
+        chips = " + ".join(
+            f'<span class="intent-chip">{c["tool"].name}</span>' for c in calls
+        )
+    else:
+        chips = '<span class="intent-chip">no valid tool call</span>'
     st.markdown(
         f'<div class="step-box">'
-        f'<div class="step-label">Step 2 · Detected Intent(s)</div>'
-        f'<div class="step-value">{intents_display}</div>'
+        f'<div class="step-label">Step 2 · Plan ({plan_secs:.2f}s)</div>'
+        f'<div class="step-value">{chips}</div>'
         f"</div>",
         unsafe_allow_html=True,
     )
-    if intent_result.get("params"):
-        st.json(intent_result["params"], expanded=False)
+    if calls:
+        st.json(
+            [{"tool": c["tool"].name, "args": c["args"].model_dump()} for c in calls],
+            expanded=False,
+        )
+    if plan["type"] == "tool_calls":
+        for r in plan["rejected"]:
+            st.warning(f"Blocked invalid tool call `{r['name']}`: {r['error'][:200]}")
 
     # ── Confirmation gate: execute only on an explicit "Yes" click ─────────
     do_execute = False
-    if st.session_state.state == "classified":
-        if confirm_file_ops and needs_confirm(intent_result["intents"]):
+    if st.session_state.state == "planned":
+        if calls and confirm_file_ops and plan["needs_confirm"]:
             st.warning(
                 "⚠️ This action will write files to `output/`. Proceed?",
                 icon="⚠️",
@@ -273,29 +281,35 @@ if audio_bytes:
     elif st.session_state.state == "cancelled":
         st.info("Action cancelled.")
 
-    # ── Tool execution ─────────────────────────────────────────────────────
+    # ── Execution ──────────────────────────────────────────────────────────
     if do_execute:
-        with st.spinner("⚙️ Executing…"):
-            action_taken, result, exec_error = execute_intent(
-                transcript=transcript,
-                intent_result=intent_result,
-                backend=llm_backend,
-                model=ollama_model if llm_backend == "Ollama (local)" else groq_model,
-                chat_context=st.session_state.chat_context,
+        if plan["type"] == "answer":
+            action_taken, result, exec_error = "Direct answer", plan["text"], None
+        elif not calls:
+            action_taken, result, exec_error = (
+                "Blocked",
+                "⚠️ No valid tool call was allowed to run.",
+                None,
             )
+        else:
+            with st.spinner("⚙️ Executing…"):
+                action_taken, result, exec_error = run_calls(
+                    calls, transcript, llm_backend, groq_model
+                )
         st.session_state.outcome = (action_taken, result, exec_error)
         st.session_state.state = "done"
 
-        # Update chat context for memory
+        # Update chat context for memory (keep tool output short)
         st.session_state.chat_context.append({"role": "user", "content": transcript})
-        st.session_state.chat_context.append({"role": "assistant", "content": result})
+        st.session_state.chat_context.append(
+            {"role": "assistant", "content": result[:500]}
+        )
         st.session_state.chat_context = st.session_state.chat_context[-20:]
 
-        # Append to history
         st.session_state.history.append(
             {
                 "text": transcript,
-                "intent": ", ".join(intent_result["intents"]),
+                "intent": ", ".join(c["tool"].name for c in calls) or "answer",
                 "action": action_taken,
                 "result": result,
             }
@@ -324,7 +338,9 @@ if audio_bytes:
             )
 
             # Show generated file contents (path-checked via safe_path)
-            fname = intent_result.get("params", {}).get("filename")
+            fname = None
+            for c in calls:
+                fname = getattr(c["args"], "filename", None) or fname
             if fname:
                 try:
                     p = safe_path(fname)
