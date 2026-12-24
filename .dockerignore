@@ -1,0 +1,12 @@
+.venv
+.git
+.env
+.streamlit
+output
+loadtest
+evals
+tests
+scripts
+__pycache__
+*.pyc
+*.csv

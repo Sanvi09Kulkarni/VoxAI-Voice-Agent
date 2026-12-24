@@ -11,3 +11,7 @@ openai>=1.30.0                 # OpenAI API (optional)
 
 # ── Audio utilities ───────────────────────────────────────────────────────────
 sounddevice>=0.4.6       
+python-dotenv
+fastapi
+uvicorn
+httpx

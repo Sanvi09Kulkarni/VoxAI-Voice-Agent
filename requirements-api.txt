@@ -1,0 +1,8 @@
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+pydantic>=2.5
+groq>=0.9
+openai>=1.30
+python-dotenv>=1.0
+requests>=2.31
